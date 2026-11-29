@@ -452,6 +452,10 @@
   //    sync with the save, so an imported save updates the cabinet too.
   // ---------------------------------------------------------------------------------------------
   const homeMeta = document.querySelector('meta[name="lorpcade-home"]');
+  // Multiplayer: the host list. The page finds the games in the public host registry and times every address of every host
+  // (see lorpcade-sync.js, LorpSync.hosts); the game just asks. No script (or no WebTransport) = an empty list.
+  window.esHostsFind = (game, proto) => (window.LorpSync && window.LorpSync.hosts ? window.LorpSync.hosts.find(game, proto) : Promise.resolve([]));
+
   window.esGoHome = () => {
     try { if (document.fullscreenElement) document.exitFullscreen(); } catch (_) {}
     try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch (_) {}
