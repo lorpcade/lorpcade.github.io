@@ -11,7 +11,8 @@
 <style>
   html,body{margin:0;height:100%;background:#0b0810;overflow:hidden;overscroll-behavior:none;
     -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
-  canvas#game{position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;display:block;touch-action:none;outline:none}
+  /* !important: winit writes its own px width/height into the canvas's inline style (e.g. on a zoom change) */
+  canvas#game{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;height:100dvh!important;display:block;touch-action:none;outline:none}
   #loading{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
     color:#ff8a3c;font:700 28px/1.2 ui-monospace,Consolas,monospace;letter-spacing:.4em;pointer-events:none;background:#0b0810}
   #loading small{margin-top:14px;font-size:13px;letter-spacing:.15em;color:#8a7aa0;max-width:80vw;text-align:center}
@@ -62,6 +63,14 @@
     return parts.length ? decodeURIComponent(parts[parts.length - 1]) : "cinderframe";
   })();
   const homeMeta = document.querySelector('meta[name="lorpcade-home"]');
+  // Multiplayer: the host list. The page finds the games in the public host registry and times every address of every host
+  // (see lorpcade-sync.js, LorpSync.hosts); the game just asks. No script (or no WebTransport) = an empty list.
+  window.esHostsFind = (game, proto) => {
+    if (window.LorpSync && window.LorpSync.hosts) return window.LorpSync.hosts.find(game, proto);
+    if (!window.__hostsWarned) { window.__hostsWarned = true; console.warn("[LORPcade] The host list needs ../arcade-assets/lorpcade-sync.js, which only the site serves: open the game from the site (or a local copy of it, see docs/04), not from the build folder."); }
+    return Promise.resolve([]);
+  };
+
   window.esGoHome = () => {
     try { if (document.fullscreenElement) document.exitFullscreen(); } catch (_) {}
     try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch (_) {}
@@ -128,6 +137,62 @@
   });
   document.getElementById("saveExport").addEventListener("click", () => window.esExportSave());
   document.getElementById("saveImport").addEventListener("click", () => window.esImportSave());
+
+
+  // ---- LAN play (browser = join only): WebTransport to a host on the same network.
+  // The Rust side (src/net/transport_web.rs) drives these. The host's self-signed certificate is trusted
+  // only by its SHA-256 hash, which comes from the host list; frames on the control stream are
+  // u16-little-endian length + bytes, exactly like the native client.
+  const nets = new Map(); let netNext = 1;
+  window.esNetOpen = (url, hash) => {
+    const id = netNext++, L = { q: [], w: null, dg: null, wt: null, done: false };
+    nets.set(id, L);
+    const fail = (why) => { if (!L.done) { L.done = true; L.q.push([3, String((why && why.message) || why)]); } };
+    const hashCopy = hash.slice();
+    (async () => {
+      try {
+        if (typeof WebTransport === "undefined") return fail("THIS BROWSER HAS NO WEBTRANSPORT");
+        const wt = new WebTransport(url, { serverCertificateHashes: [{ algorithm: "sha-256", value: hashCopy }] });
+        L.wt = wt;
+        wt.closed.then(() => fail("HOST CLOSED THE LINK"), fail);
+        await wt.ready;
+        const bi = await wt.createBidirectionalStream();
+        L.w = bi.writable.getWriter();
+        const dws = wt.datagrams.createWritable ? wt.datagrams.createWritable() : wt.datagrams.writable;
+        L.dg = dws.getWriter();
+        L.q.push([0]);
+        (async () => {                                   // control stream -> frames
+          const r = bi.readable.getReader(); let buf = new Uint8Array(0);
+          try {
+            for (;;) {
+              const { value, done } = await r.read(); if (done) break;
+              const n = new Uint8Array(buf.length + value.length); n.set(buf); n.set(value, buf.length); buf = n;
+              while (buf.length >= 2) {
+                const len = buf[0] | (buf[1] << 8);
+                if (len === 0 || len > 16384) throw new Error("BAD FRAME");
+                if (buf.length < 2 + len) break;
+                L.q.push([1, buf.slice(2, 2 + len)]); buf = buf.slice(2 + len);
+              }
+            }
+          } catch (e) { fail(e); return; }
+          fail("HOST CLOSED THE LINK");
+        })();
+        (async () => {                                   // datagrams
+          const r = wt.datagrams.readable.getReader();
+          try { for (;;) { const { value, done } = await r.read(); if (done) break; if (L.q.length < 3000) L.q.push([2, value.slice()]); } } catch (e) {}
+        })();
+      } catch (e) { fail(e); }
+    })();
+    return id;
+  };
+  window.esNetSend = (id, data) => {
+    const L = nets.get(id); if (!L || !L.w) return;
+    const f = new Uint8Array(data.length + 2); f[0] = data.length & 255; f[1] = data.length >> 8; f.set(data, 2);
+    L.w.write(f).catch(() => {});
+  };
+  window.esNetDgram = (id, data) => { const L = nets.get(id); if (L && L.dg) L.dg.write(data.slice()).catch(() => {}); };
+  window.esNetTake = (id) => { const L = nets.get(id); return L ? L.q.splice(0) : [[3, "NO LINK"]]; };
+  window.esNetClose = (id) => { const L = nets.get(id); if (L && L.wt) { try { L.wt.close(); } catch (_) {} } nets.delete(id); };
 
   // title-screen CLOUD button: "" hides it; else "ON" "OFF" "SYNCING" "OFFLINE" "ERROR"
   window.esSyncInfo = () => (SYNC && SYNC.enabled ? SYNC.label() : "");
