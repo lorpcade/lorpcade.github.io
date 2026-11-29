@@ -454,7 +454,11 @@
   const homeMeta = document.querySelector('meta[name="lorpcade-home"]');
   // Multiplayer: the host list. The page finds the games in the public host registry and times every address of every host
   // (see lorpcade-sync.js, LorpSync.hosts); the game just asks. No script (or no WebTransport) = an empty list.
-  window.esHostsFind = (game, proto) => (window.LorpSync && window.LorpSync.hosts ? window.LorpSync.hosts.find(game, proto) : Promise.resolve([]));
+  window.esHostsFind = (game, proto) => {
+    if (window.LorpSync && window.LorpSync.hosts) return window.LorpSync.hosts.find(game, proto);
+    if (!window.__hostsWarned) { window.__hostsWarned = true; console.warn("[LORPcade] The host list needs ../arcade-assets/lorpcade-sync.js, which only the site serves: open the game from the site (or a local copy of it, see docs/04), not from the build folder."); }
+    return Promise.resolve([]);
+  };
 
   window.esGoHome = () => {
     try { if (document.fullscreenElement) document.exitFullscreen(); } catch (_) {}
