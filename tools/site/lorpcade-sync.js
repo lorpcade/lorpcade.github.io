@@ -918,7 +918,7 @@
 
   // ---------------------------------------------------------------- the setup dialog
   const CSS = `
-.lsync{max-width:min(92vw,460px);width:100%;max-height:92vh;overflow:auto;box-sizing:border-box;padding:18px 20px;border:3px solid #ff2e97;border-radius:0;background:#170a3c;color:#f3e9ff;font:15px/1.45 ui-monospace,"Courier New",monospace;box-shadow:0 0 30px rgba(255,46,151,.5)}
+.lsync{max-width:min(92vw,460px);width:100%;max-height:calc(100vh - 16px);max-height:calc(100dvh - 16px);overflow-y:auto;overscroll-behavior:contain;touch-action:pan-y;-webkit-overflow-scrolling:touch;box-sizing:border-box;padding:18px 20px;border:3px solid #ff2e97;border-radius:0;background:#170a3c;color:#f3e9ff;font:15px/1.45 ui-monospace,"Courier New",monospace;box-shadow:0 0 30px rgba(255,46,151,.5)}
 .lsync::backdrop{background:rgba(5,1,15,.8)}
 .lsync h2{margin:0 0 10px;font:13px/1.4 "Press Start 2P",ui-monospace,monospace;color:#2de2ff;letter-spacing:.04em}
 .lsync p{margin:8px 0}.lsync small{color:#b4a6dc}
@@ -928,7 +928,7 @@
 .lsync button{cursor:pointer;text-transform:uppercase;letter-spacing:.05em}.lsync button:hover,.lsync button:focus-visible{border-color:#ffe14d;outline:none}
 .lsync button.go{background:#ff2e97;border-color:#ff2e97;color:#12002a;font-weight:700}
 .lsync button[disabled]{opacity:.5;cursor:default}
-.lsync input{flex:1;min-width:0;text-transform:uppercase;letter-spacing:.1em}
+.lsync input{-webkit-user-select:text;user-select:text;flex:1;min-width:0;text-transform:uppercase;letter-spacing:.1em}
 .lsync .note{min-height:1.4em;color:#ffe14d}.lsync .bad{color:#ff8a8a}
 `;
   function injectStyle() {
@@ -958,6 +958,18 @@
       dlg.className = "lsync";
       dlg.setAttribute("aria-label", "Cloud save");
       document.body.appendChild(dlg);
+      // Keep the whole dialog inside what is actually visible (a phone held sideways, the on-screen keyboard): never taller than the visible area,
+      // pinned to the top when that is short, and scrolling inside itself. (vh is the tall viewport on phones, so CSS alone was not enough.)
+      const vv = window.visualViewport;
+      const fit = () => {
+        const h = vv && vv.height ? vv.height : window.innerHeight || 0;
+        if (!h) return;
+        dlg.style.maxHeight = Math.max(120, Math.floor(h - 16)) + "px";
+        dlg.style.margin = h < 600 ? "8px auto auto" : "";
+      };
+      fit();
+      if (vv && vv.addEventListener) vv.addEventListener("resize", fit);
+      window.addEventListener("resize", fit);
       const applied0 = info.applied;
       let note = "", bad = false, busy = false, revealed = true;
 
@@ -1009,7 +1021,7 @@
         }
       });
       dlg.addEventListener("click", (e) => e.stopPropagation());
-      dlg.addEventListener("close", () => { dlg.remove(); if (info.applied > applied0 && opts.onApplied) { try { opts.onApplied(); } catch (_) {} } });
+      dlg.addEventListener("close", () => { if (vv && vv.removeEventListener) vv.removeEventListener("resize", fit); window.removeEventListener("resize", fit); dlg.remove(); if (info.applied > applied0 && opts.onApplied) { try { opts.onApplied(); } catch (_) {} } });
       render();
       ready.then(render); // the config may still be loading when the dialog is opened right at page start
       if (typeof dlg.showModal === "function") dlg.showModal(); else dlg.setAttribute("open", "");

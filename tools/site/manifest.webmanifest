@@ -1,0 +1,21 @@
+{
+  "id": "./",
+  "name": "LORPcade",
+  "short_name": "LORPcade",
+  "description": "A free arcade of browser games. Pick a game and press start.",
+  "lang": "en",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "any",
+  "background_color": "#0d0221",
+  "theme_color": "#0d0221",
+  "categories": ["games", "entertainment"],
+  "icons": [
+    { "src": "arcade-assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "arcade-assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "arcade-assets/icons/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "arcade-assets/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

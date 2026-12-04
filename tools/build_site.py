@@ -9,7 +9,8 @@ at /<folder-name>/. Looked for in two places, so use whichever you prefer:
     <repo>/games/<game>/index.html    (a folder inside games/)
 
 An optional game.json next to the index.html sets the title, blurb, colour etc. (see README).
-Nothing is compiled here; this only writes the home screen and copies the game folders.
+Nothing is compiled here; this only writes the home screen and copies the game folders. It also makes the site an installable app
+(PWA): the manifest, the icons and a service worker (/sw.js) that lets the arcade, and any game played once, start offline.
 """
 import argparse
 import colorsys
@@ -35,6 +36,7 @@ HEX_RE = re.compile(r"^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 NOT_GAMES = {"tools", "games", ASSETS, "node_modules"}  # top-level folders never treated as games
 RESERVED_SLUGS = {"sync", "backup", "hiscore", "profile"}  # would collide with the cloud-save keys (lorpcade:sync:..., see README)
 SYNC_FILES = ("lorpcade-sync.js", "sync-config.json")  # tools/site/ -> <site>/arcade-assets/ (shared by the home screen and every game)
+PWA_ICONS = "icons"  # tools/site/icons/ -> <site>/arcade-assets/icons/ (made by tools/make_icons.py, committed)
 
 
 def die(msg):
@@ -226,6 +228,47 @@ def publish_sync(out: Path):
           "  sync  cloud saves OFF: fill in tools/site/sync-config.json (see instruction.md)")
 
 
+def publish_pwa(out: Path, found):
+    """Installable app + offline start: the manifest (site root), the icons, and /sw.js with its cache version stamped in.
+    Runs last: the version is a hash of every file about to be deployed, so each deploy gets a fresh cache and the worker
+    deletes the old one (tools/site/sw.js says why). The Windows .exe files are left out of the hash: the worker never caches them."""
+    manifest, worker, icons = SITE_SRC / "manifest.webmanifest", SITE_SRC / "sw.js", SITE_SRC / PWA_ICONS
+    if not (manifest.is_file() and worker.is_file() and icons.is_dir()):
+        warn("tools/site/manifest.webmanifest, sw.js or icons/ is missing: the site will not be installable")
+        return
+    template = worker.read_text(encoding="utf-8")
+    if "__VERSION__" not in template or "__SHELL__" not in template:
+        die("tools/site/sw.js must contain the __VERSION__ and __SHELL__ placeholders")
+    shutil.copytree(icons, out / ASSETS / PWA_ICONS)
+    shutil.copy2(manifest, out / "manifest.webmanifest")
+    try:
+        icon_list = json.loads(manifest.read_text(encoding="utf-8"))["icons"]
+    except (json.JSONDecodeError, KeyError):
+        die("tools/site/manifest.webmanifest is not valid JSON with an \"icons\" list")
+    for icon in icon_list:  # a manifest icon that 404s silently turns installation off in some browsers
+        if not (out / icon["src"]).is_file():
+            die(f"manifest.webmanifest lists {icon['src']}, which is not in tools/site/{PWA_ICONS}/ (run tools/make_icons.py)")
+
+    shell = ["./", "manifest.webmanifest"]  # what the arcade needs to start with no connection (the music is optional and Range-streamed)
+    for f in sorted((out / ASSETS).rglob("*")):
+        rel = f.relative_to(out)
+        if f.is_file() and "music" not in rel.parts and f.suffix != ".txt":   # (the font licence texts are not needed to start)
+            shell.append(rel.as_posix())
+    for slug in found:  # each cabinet's picture and settings, so the home screen looks right offline
+        for name in (next((c for c in COVERS if (out / slug / c).is_file()), None), "game.json"):
+            if name and (out / slug / name).is_file():
+                shell.append(f"{slug}/{name}")
+
+    digest = hashlib.sha256(template.encode("utf-8"))
+    for f in sorted(out.rglob("*")):
+        rel = f.relative_to(out).as_posix()
+        if f.is_file() and not rel.lower().endswith(".exe"):
+            digest.update(rel.encode("utf-8") + b"\0" + f.read_bytes())
+    version = digest.hexdigest()[:12]
+    (out / "sw.js").write_text(template.replace("__VERSION__", version).replace("__SHELL__", json.dumps(shell, indent=2)), encoding="utf-8")
+    print(f"  pwa   manifest + {len(icon_list)} icons + sw.js  (cache lorpcade-{version}, {len(shell)} files kept for offline start)")
+
+
 def build(out: Path):
     found = discover()
     games = [load_game(slug, folder) for slug, folder in found.items()]
@@ -260,6 +303,7 @@ def build(out: Path):
         page = page.replace(token, value)
     (out / "index.html").write_text(page, encoding="utf-8")
     print(f"  home  {len(listed)} game(s) listed, {len(games) - len(listed)} hidden -> {out}/index.html")
+    publish_pwa(out, found)
 
 
 def main():
