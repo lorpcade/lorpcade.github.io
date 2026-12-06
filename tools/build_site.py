@@ -33,7 +33,8 @@ COVERS = tuple(f"{stem}.{ext}" for stem in ("cover", "thumb") for ext in ("webp"
 KNOWN_KEYS = {"title", "accent", "order", "hidden", "thumbnail", "highscore", "leaderboard"}  # everything else in game.json is ignored
 MENU_MUSIC = "main_menu.opus"  # tools/site/music/main_menu.opus -> played on the home screen when Sound is on
 HEX_RE = re.compile(r"^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
-NOT_GAMES = {"tools", "games", ASSETS, "node_modules"}  # top-level folders never treated as games
+LAUNCHER_DIR, LAUNCHER_EXE = "launcher", "launcher.exe"  # <repo>/launcher/launcher.exe -> offered on the home page to Windows visitors
+NOT_GAMES = {"tools", "games", "launcher", ASSETS, "node_modules"}  # top-level folders never treated as games
 RESERVED_SLUGS = {"sync", "backup", "hiscore", "profile"}  # would collide with the cloud-save keys (lorpcade:sync:..., see README)
 SYNC_FILES = ("lorpcade-sync.js", "sync-config.json")  # tools/site/ -> <site>/arcade-assets/ (shared by the home screen and every game)
 PWA_ICONS = "icons"  # tools/site/icons/ -> <site>/arcade-assets/icons/ (made by tools/make_icons.py, committed)
@@ -199,7 +200,7 @@ def render_card(game):
           <div class="frame"><div class="cab-in">
             <span class="sr">{e(game["title"])}</span>
             <div class="bezel"><div class="screen">{art}<span class="glass" aria-hidden="true"></span></div></div>
-            <div class="deck">HI <b class="hi-val">{hi_zero}</b></div>
+            <div class="deck"><span class="hi-lbl">HI </span><b class="hi-val">{hi_zero}</b></div>
           </div></div>
         </a>{exe}{lb}
       </li>"""
@@ -229,16 +230,17 @@ def publish_sync(out: Path):
 
 
 def publish_pwa(out: Path, found):
-    """Installable app + offline start: the manifest (site root), the icons, and /sw.js with its cache version stamped in.
-    Runs last: the version is a hash of every file about to be deployed, so each deploy gets a fresh cache and the worker
-    deletes the old one (tools/site/sw.js says why). The Windows .exe files are left out of the hash: the worker never caches them."""
+    """Installable app + offline play: the manifest (site root), the icons, and /sw.js with its cache version and file lists stamped in.
+    Runs last: the version is a hash of every file about to be deployed, so each deploy gets a fresh cache (tools/site/sw.js says how
+    updates work). SHELL = what every visitor keeps; FILES = path -> content hash of the whole site except the Windows .exe files, which
+    the installed app keeps too, and which lets an update copy every unchanged file from the old cache and download only what changed."""
     manifest, worker, icons = SITE_SRC / "manifest.webmanifest", SITE_SRC / "sw.js", SITE_SRC / PWA_ICONS
     if not (manifest.is_file() and worker.is_file() and icons.is_dir()):
         warn("tools/site/manifest.webmanifest, sw.js or icons/ is missing: the site will not be installable")
         return
     template = worker.read_text(encoding="utf-8")
-    if "__VERSION__" not in template or "__SHELL__" not in template:
-        die("tools/site/sw.js must contain the __VERSION__ and __SHELL__ placeholders")
+    if not all(t in template for t in ("__VERSION__", "__SHELL__", "__FILES__")):
+        die("tools/site/sw.js must contain the __VERSION__, __SHELL__ and __FILES__ placeholders")
     shutil.copytree(icons, out / ASSETS / PWA_ICONS)
     shutil.copy2(manifest, out / "manifest.webmanifest")
     try:
@@ -259,14 +261,27 @@ def publish_pwa(out: Path, found):
             if name and (out / slug / name).is_file():
                 shell.append(f"{slug}/{name}")
 
+    files = {}  # everything except the .exe files (and the worker itself); a folder's index.html is listed as the folder ("lock_on/")
+    total = 0
+    for f in sorted(out.rglob("*")):
+        rel = f.relative_to(out).as_posix()
+        if not f.is_file() or rel == "sw.js" or rel.lower().endswith(".exe"):
+            continue
+        data = f.read_bytes()
+        total += len(data)
+        key = "./" if rel == "index.html" else rel[: -len("index.html")] if rel.endswith("/index.html") else rel
+        files[key] = hashlib.sha256(data).hexdigest()[:12]
+
     digest = hashlib.sha256(template.encode("utf-8"))
     for f in sorted(out.rglob("*")):
         rel = f.relative_to(out).as_posix()
         if f.is_file() and not rel.lower().endswith(".exe"):
             digest.update(rel.encode("utf-8") + b"\0" + f.read_bytes())
     version = digest.hexdigest()[:12]
-    (out / "sw.js").write_text(template.replace("__VERSION__", version).replace("__SHELL__", json.dumps(shell, indent=2)), encoding="utf-8")
-    print(f"  pwa   manifest + {len(icon_list)} icons + sw.js  (cache lorpcade-{version}, {len(shell)} files kept for offline start)")
+    text = template.replace("__VERSION__", version).replace("__SHELL__", json.dumps(shell, indent=2)).replace("__FILES__", json.dumps(files, indent=1))
+    (out / "sw.js").write_text(text, encoding="utf-8")
+    print(f"  pwa   manifest + {len(icon_list)} icons + sw.js  (cache lorpcade-{version}; {len(shell)} files for every visitor, "
+          f"{len(files)} files / {total / 1048576:.1f} MB kept by the installed app)")
 
 
 def build(out: Path):
@@ -284,6 +299,16 @@ def build(out: Path):
 
     shutil.copytree(SITE_SRC / "fonts", out / ASSETS / "fonts")
 
+    launcher_src = ROOT / LAUNCHER_DIR / LAUNCHER_EXE
+    launcher_href = ""
+    if launcher_src.is_file():
+        (out / LAUNCHER_DIR).mkdir()
+        shutil.copy2(launcher_src, out / LAUNCHER_DIR / LAUNCHER_EXE)
+        launcher_href = f"{LAUNCHER_DIR}/{LAUNCHER_EXE}"
+        print(f"  launcher {launcher_href} <- {launcher_src.relative_to(ROOT)} (Windows visitors get a Download Launcher button instead of Install)")
+    else:
+        print(f"  launcher none (add {LAUNCHER_DIR}/{LAUNCHER_EXE} to offer a Windows launcher download on the home screen)")
+
     music = ""
     if (SITE_SRC / "music" / MENU_MUSIC).is_file():
         shutil.copytree(SITE_SRC / "music", out / ASSETS / "music")
@@ -297,8 +322,8 @@ def build(out: Path):
     page = (SITE_SRC / "index.template.html").read_text(encoding="utf-8")
     for token, value in {
         "{{CARDS}}": "".join(render_card(g) for g in listed) or EMPTY,
-        "{{GAME_COUNT}}": f"{len(listed):02d}",
         "{{MUSIC}}": html.escape(music),
+        "{{LAUNCHER}}": html.escape(launcher_href),
     }.items():
         page = page.replace(token, value)
     (out / "index.html").write_text(page, encoding="utf-8")

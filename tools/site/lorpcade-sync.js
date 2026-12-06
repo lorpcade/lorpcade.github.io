@@ -74,6 +74,23 @@
   const normalizeCode = (s) => String(s == null ? "" : s).toUpperCase().replace(/[^A-Z0-9]/g, "");
   const validCode = (s) => CODE_RE.test(normalizeCode(s));
   const formatCode = (c) => (c ? c.replace(/(.{4})(?=.)/g, "$1-") : "");
+  // The code box while someone types or pastes: upper case, only letters and digits, at most 12, and the dash goes in by itself as soon
+  // as a group of four is complete (ABCD -> "ABCD-"), but not after the last group and not while deleting (or backspace could never
+  // get past it). `caret` is where the cursor was in `raw`; the returned caret is after the same number of letters and digits.
+  function formatTyping(raw, deleting, caret) {
+    raw = String(raw == null ? "" : raw);
+    const norm = normalizeCode(raw).slice(0, 12);
+    const before = normalizeCode(raw.slice(0, caret == null ? raw.length : caret)).slice(0, 12).length;
+    let text = formatCode(norm);
+    if (!deleting && norm.length && norm.length < 12 && norm.length % 4 === 0) text += "-";
+    let pos = 0, seen = 0;
+    if (before >= norm.length) pos = text.length;
+    else {
+      while (pos < text.length && seen < before) { if (text[pos] !== "-") seen++; pos++; }
+      if (before > 0 && text[pos] === "-") pos++;   // at a group boundary the caret goes after the dash, so it does not hop back
+    }
+    return { text, caret: pos };
+  }
   function newCode() {
     const b = new Uint8Array(12);
     crypto.getRandomValues(b); // 256 is a multiple of 32, so every symbol is equally likely
@@ -982,7 +999,7 @@
           body = `<p>Keep your progress in the cloud and play on any device. No account: you get a code, and anything that has the code shares the same saves.</p>
             <div class="row"><button class="go" data-act="new"${busy ? " disabled" : ""}>Create my code</button></div>
             <p><small>Already have a code from another device?</small></p>
-            <div class="row"><input id="lsync-in" placeholder="XXXX-XXXX-XXXX" maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Sync code"><button data-act="link"${busy ? " disabled" : ""}>Link</button></div>`;
+            <div class="row"><input id="lsync-in" placeholder="XXXX-XXXX-XXXX" maxlength="32" inputmode="text" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-label="Sync code"><button data-act="link"${busy ? " disabled" : ""}>Link</button></div>`;
         } else {
           const when = info.lastOk ? "Last synced " + ago(info.lastOk) + "." : "Not synced yet this visit.";
           body = `<p>This device is linked. Enter the same code on your other devices (here, or in the game's SYNC screen).</p>
@@ -1021,6 +1038,22 @@
         }
       });
       dlg.addEventListener("click", (e) => e.stopPropagation());
+      // typing / pasting a code: dashes in by themselves; Enter links (the dialog is re-drawn by render(), so these listen on the dialog)
+      dlg.addEventListener("input", (e) => {
+        const el = e.target;
+        if (!el || el.id !== "lsync-in") return;
+        const f = formatTyping(el.value, !!(e.inputType && String(e.inputType).indexOf("delete") === 0), el.selectionStart);
+        if (el.value !== f.text) {
+          el.value = f.text;
+          try { el.setSelectionRange(f.caret, f.caret); } catch (_) {}
+        }
+      });
+      dlg.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter" || !e.target || e.target.id !== "lsync-in") return;
+        e.preventDefault();
+        const b = dlg.querySelector('[data-act="link"]');
+        if (b && !b.disabled) b.click();
+      });
       dlg.addEventListener("close", () => { if (vv && vv.removeEventListener) vv.removeEventListener("resize", fit); window.removeEventListener("resize", fit); dlg.remove(); if (info.applied > applied0 && opts.onApplied) { try { opts.onApplied(); } catch (_) {} } });
       render();
       ready.then(render); // the config may still be loading when the dialog is opened right at page start
@@ -1030,7 +1063,7 @@
 
   window.LorpSync = {
     ready, configure, get enabled() { return !!cfg; },
-    getCode, setCode, newCode, clearCode, validCode, formatCode, normalizeCode,
+    getCode, setCode, newCode, clearCode, validCode, formatCode, formatTyping, normalizeCode,
     info, on, label, validators,
     syncGame, syncAll, watch, autoSync, flush, checkRemote,
     profile: { get: getProfile, set: setProfile, sync: syncProfile, avatar: { maxPx: AVATAR_MAX_PX, maxChars: AVATAR_MAX_B64, size: webpSize } },
