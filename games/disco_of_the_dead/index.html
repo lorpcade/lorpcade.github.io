@@ -2,28 +2,236 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DISCO OF THE DEAD</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0b0810">
+<!-- Installable app (PWA): the arcade is ONE app, so every game points at the arcade's manifest one level up (a harmless 404 when this folder is
+     opened on its own). No apple-mobile-web-app-status-bar-style on purpose: iOS 26 draws a blur over black-translucent (docs/08_look_and_feel.md). -->
+<link rel="manifest" href="../manifest.webmanifest">
+<link rel="apple-touch-icon" href="../arcade-assets/icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="LORPcade">
+<!-- LORPcade: the game's folder name on lorpcade.github.io (save keys use it), and where QUIT goes -->
+<meta name="lorpcade-slug" content="disco_of_the_dead">
+<meta name="lorpcade-home" content="../">
 <style>
-  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
-  #game { display: block; width: 100vw !important; height: 100vh !important; outline: none; cursor: default; }
-  #msg { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
-         color: #ff7bd8; font: 20px monospace; pointer-events: none; text-align: center; padding: 1em; }
+  html,body{margin:0;height:100%;background:#0b0810;overflow:hidden;overscroll-behavior:none;
+    -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+  /* !important: winit writes its own px width/height into the canvas's inline style (e.g. on a zoom change). The env() insets keep the game and its
+     touch controls out from under a notch or the home bar (landscape on an iPhone); they are 0 everywhere else, so nothing changes there. */
+  canvas#game{position:fixed!important;inset:auto!important;top:env(safe-area-inset-top,0px)!important;left:env(safe-area-inset-left,0px)!important;
+    width:calc(100vw - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px))!important;
+    height:calc(100vh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))!important;
+    height:calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px))!important;display:block;touch-action:none;outline:none}
+  #loading{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    color:#ff8a3c;font:700 28px/1.2 ui-monospace,Consolas,monospace;letter-spacing:.4em;pointer-events:none;background:#0b0810}
+  #loading small{margin-top:14px;font-size:13px;letter-spacing:.15em;color:#8a7aa0;max-width:80vw;text-align:center}
+  /* "the cloud save changed on another device" */
+  #stale{position:fixed;top:0;left:0;right:0;z-index:30;display:flex;gap:10px;align-items:center;justify-content:center;
+    flex-wrap:wrap;padding:calc(8px + env(safe-area-inset-top,0px)) calc(12px + env(safe-area-inset-right,0px)) 8px calc(12px + env(safe-area-inset-left,0px));background:#ff8a3c;color:#0b0810;font:600 14px/1.3 system-ui,sans-serif}
+  #stale[hidden]{display:none}
+  #stale button{font:inherit;padding:4px 10px;border:2px solid #0b0810;background:transparent;color:inherit;cursor:pointer}
+  /* phones: full screen and landscape are required (the fullscreen guard script below) */
+  #needFs{position:fixed;inset:0;z-index:2147483000;display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;
+    padding:24px;box-sizing:border-box;background:#000;color:#fff;font:700 18px/1.4 system-ui,sans-serif;letter-spacing:.06em;text-align:center;
+    overflow-y:auto;overscroll-behavior:contain;cursor:pointer}
+  #needFs small{font:400 13px/1.4 system-ui,sans-serif;letter-spacing:0;opacity:.75;max-width:30em}
+  body.phone.needfs #needFs{display:flex}
+  @media (orientation:portrait){body.phone #needFs{display:none}}   /* turning the phone comes first */
+  #rotate{position:fixed;inset:0;z-index:2147483001;display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;
+    padding:24px;box-sizing:border-box;background:#000;color:#fff;font:700 18px/1.4 system-ui,sans-serif;letter-spacing:.06em;text-align:center}
+  #rotate .icon{font-size:54px;display:inline-block;animation:tilt 2.2s ease-in-out infinite}
+  @keyframes tilt{0%,30%{transform:rotate(0)}60%,100%{transform:rotate(-90deg)}}
+  @media (orientation:portrait){body.phone #rotate{display:flex}}
 </style>
 </head>
 <body>
 <canvas id="game" tabindex="0"></canvas>
-<div id="msg">LOADING...</div>
+<div id="loading">DISCO OF THE DEAD<small id="status">loading...</small>
+</div>
+<div id="stale" hidden role="status">A newer save was found on another device.
+  <button id="staleReload" type="button">RELOAD</button> <button id="staleClose" type="button" aria-label="Dismiss">&times;</button></div>
+<div id="needFs" role="button" tabindex="0"><div>TAP TO PLAY FULL SCREEN</div><small>This game uses the whole screen, held sideways.</small></div>
+<div id="rotate"><span class="icon">&#128241;</span><div>ROTATE YOUR PHONE TO LANDSCAPE</div></div>
+<script>
+/* lorpcade:fullscreen-guard:begin
+   Phones must play full screen and in landscape (docs/08_look_and_feel.md). The first tap enters full screen (and locks landscape where the
+   browser allows it). If the player leaves full screen later, a cover asks for one tap to return, and the game is paused behind it (the canvas
+   loses focus, which every game treats as "window unfocused"). iPhone Safari has no page full screen, so there only landscape can be asked for.
+   An installed home-screen app is already full screen: nothing to enter, but on Android the first tap still asks for the landscape lock.
+   A browser that keeps refusing full screen is given up on after two tries, so nobody is ever locked out. window.lorpFs.leaving() is for QUIT,
+   so the cover does not flash on the way out. ?phone=1 / ?phone=0 force the phone behaviour on or off (testing). */
+(function () {
+  "use strict";
+  var api = window.lorpFs = { enter: function () { return Promise.resolve(); }, leaving: function () {}, active: false };
+  var q = new URLSearchParams(location.search);
+  var forced = q.get("phone") || (q.get("mobile") === "1" || q.get("ui") === "mobile" ? "1" : q.get("mobile") === "0" || q.get("ui") === "desktop" ? "0" : "");
+  var phone = forced ? forced === "1" : (matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 700);
+  if (!phone) return;
+  var root = document.documentElement, cls = document.body.classList;
+  var request = root.requestFullscreen || root.webkitRequestFullscreen;
+  var standalone = navigator.standalone === true || matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches;
+  var canFs = !!request && !standalone, armed = false, leaving = false, busy = null, fails = 0, locked = false;
+  var isFs = function () { return !!(document.fullscreenElement || document.webkitFullscreenElement); };
+  var canvas = function () { return document.getElementById("game"); };
+  cls.add("phone");
+  api.active = true;
+
+  function update() {
+    var need = armed && canFs && !isFs() && !leaving;
+    cls.toggle("needfs", need);
+    if (need) { var c = canvas(); if (c) { try { c.blur(); } catch (_) {} } }
+  }
+  function enter() {
+    if (!canFs) return Promise.resolve();
+    if (busy) return busy;
+    var p;
+    if (isFs()) p = Promise.resolve();
+    else { try { p = Promise.resolve(request.call(root, { navigationUI: "hide" })); } catch (_) { p = Promise.resolve(); } }
+    busy = p.catch(function () {}).then(function () {
+      try { if (screen.orientation && screen.orientation.lock) return screen.orientation.lock("landscape"); } catch (_) {}
+    }).catch(function () {}).then(function () {
+      busy = null;
+      if (!isFs() && ++fails >= 2) canFs = false;
+      update();
+      if (isFs() && !leaving) { var c = canvas(); if (c) { try { c.focus(); } catch (_) {} } }
+    });
+    return busy;
+  }
+  // installed app: no full screen to enter, but Android allows the landscape lock; iPhone has no lock API, so its "rotate" cover shows until the phone is turned
+  function lockLandscape() {
+    if (!standalone || locked) return;
+    try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock("landscape").then(function () { locked = true; }, function () {}); } catch (_) {}
+  }
+  api.enter = enter;
+  api.leaving = function () { leaving = true; update(); };
+
+  // any tap while not in full screen tries to go (that is also how it comes back); full screen needs a tap, not a timer
+  function tap() { armed = true; lockLandscape(); if (!isFs()) enter(); else update(); }
+  ["pointerup", "touchend", "click"].forEach(function (ev) { window.addEventListener(ev, tap, true); });
+  document.addEventListener("fullscreenchange", update);
+  document.addEventListener("webkitfullscreenchange", update);
+})();
+/* lorpcade:fullscreen-guard:end */
+</script>
+<script>
+/* lorpcade:pwa  registers the arcade's service worker (../sw.js, which covers the whole site), so this game also starts with no connection (the installed
+   app keeps every game for that). https only (or localhost); a failure changes nothing else. docs/04_site_and_cabinet.md */
+if ("serviceWorker" in navigator && (location.protocol === "https:" || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname))) {
+  addEventListener("load", function () {
+    navigator.serviceWorker.register("../sw.js").then(function () { return navigator.serviceWorker.ready; }).then(function (reg) {
+      // the installed app keeps the whole site for offline play (tools/site/sw.js in the site repo); a browser tab is not asked to
+      if (reg.active && (navigator.standalone === true || matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches)) reg.active.postMessage({ type: "installed" });
+    }).catch(function () {});
+  });
+}
+</script>
+<script src="../arcade-assets/lorpcade-sync.js"></script>
 <script type="module">
-  import init from './disco-of-the-dead.js';
-  const msg = document.getElementById('msg');
-  init().then(() => { msg.remove(); document.getElementById('game').focus(); })
-        .catch((e) => {
-          // winit may throw a harmless control-flow "exception" on web
-          if (String(e).includes('control flow')) { msg.remove(); return; }
-          console.error(e);
-          msg.textContent = 'Failed to start: ' + e;
-        });
+  import init from "./disco_of_the_dead.js";
+  const status = document.getElementById("status");
+  document.addEventListener("contextmenu", e => e.preventDefault());
+  document.addEventListener("gesturestart", e => e.preventDefault());
+
+  // ---- LORPcade: slug, QUIT -> home page
+  const folderName = (() => {
+    const meta = document.querySelector('meta[name="lorpcade-slug"]');
+    if (meta && meta.content) return meta.content;
+    const parts = location.pathname.split("/").filter(Boolean);
+    if (parts.length && /\.[a-z0-9]+$/i.test(parts[parts.length - 1])) parts.pop();
+    return parts.length ? decodeURIComponent(parts[parts.length - 1]) : "disco_of_the_dead";
+  })();
+  const homeMeta = document.querySelector('meta[name="lorpcade-home"]');
+  // Multiplayer only: the host list. The page finds the games in the public host registry and times every address of every
+  // host (see lorpcade-sync.js, LorpSync.hosts); a game with multiplayer just asks. No script (or no WebTransport) = an empty list.
+  window.esHostsFind = (game, proto) => {
+    if (window.LorpSync && window.LorpSync.hosts) return window.LorpSync.hosts.find(game, proto);
+    if (!window.__hostsWarned) { window.__hostsWarned = true; console.warn("[LORPcade] The host list needs ../arcade-assets/lorpcade-sync.js, which only the site serves: open the game from the site (or a local copy of it, see docs/04), not from the build folder."); }
+    return Promise.resolve([]);
+  };
+
+  // Shared leaderboards only (docs/09): the page talks to the cloud (LorpSync.scores in lorpcade-sync.js), a game just asks.
+  //   esScoreSubmit(board, dir, score, note) -> Promise<{ outcome: "saved" | "not-better" | "off" | "offline" | "rejected" | "invalid" | "error", best? }>
+  //   esScoresTop(board, dir, n)             -> Promise<[{ name, colour, score, note, mine }]>, best first ([] when there is nothing or no connection)
+  //   esScoresSharing() -> bool, esScoresSetSharing(on): the player's "share my scores" switch (on unless turned off)
+  // `dir` is "high" (more is better) or "low" (a time). Without the script (a build opened from its folder): "off" and [].
+  const scoresApi = () => (window.LorpSync && window.LorpSync.scores) || null;
+  window.esScoreSubmit = (board, dir, score, note) => (scoresApi() ? scoresApi().submit(folderName, board, dir, score, { note }) : Promise.resolve({ outcome: "off" }));
+  window.esScoresTop = (board, dir, n) => (scoresApi() ? scoresApi().top(folderName, board, dir, n) : Promise.resolve([]));
+  window.esScoresSharing = () => (scoresApi() ? scoresApi().sharing() : false);
+  window.esScoresSetSharing = (on) => (scoresApi() ? scoresApi().setSharing(!!on) : false);
+
+  window.esGoHome = () => {
+    if (window.lorpFs) window.lorpFs.leaving();
+    try { if (document.fullscreenElement) document.exitFullscreen(); } catch (_) {}
+    try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch (_) {}
+    location.assign(new URL((homeMeta && homeMeta.content) || "../", location.href).href);
+  };
+
+  // The game reports its best score; the page keeps it where the home page reads it for the cabinet ("HI 012300"):
+  // lorpcade:hiscore:<this folder's name>. (Also kept in step by the save, so an imported save updates the cabinet.)
+  window.esHiscore = (score) => {
+    try {
+      const key = "lorpcade:hiscore:" + folderName, v = String(Math.max(0, Math.floor(score)));
+      if (localStorage.getItem(key) !== v) localStorage.setItem(key, v);
+      shareHiscore(Math.floor(score));
+    } catch (_) {}
+  };
+
+  // Shared leaderboard for this overall score (docs/09), only if this game's game.json says "leaderboard": true. The home page does
+  // the same for the saved score whenever it opens, so this is just the quick path: a few seconds after the score last changed.
+  let leaderboardOn = null, shareTimer = 0;
+  const wantsLeaderboard = async () => {
+    if (leaderboardOn === null) {
+      try { const r = await fetch("game.json", { cache: "no-store" }); leaderboardOn = r.ok && (await r.json()).leaderboard === true; } catch (_) { leaderboardOn = false; }
+    }
+    return leaderboardOn;
+  };
+  const shareHiscore = (score) => {
+    clearTimeout(shareTimer);
+    shareTimer = setTimeout(async () => {
+      if (score >= 1 && window.LorpSync && window.LorpSync.scores && await wantsLeaderboard()) window.LorpSync.scores.submitHiscore(folderName, score);
+    }, 3000);
+  };
+
+  // ---- LORPcade: optional cloud save sync (404 when served alone = no sync, no errors)
+  const SYNC = window.LorpSync || null;
+  async function cloudStart() {
+    if (!SYNC) return;
+    try {
+      // refuse cloud data that is not a real sealed save of this game
+      SYNC.validators[folderName] = (name, text) => name === "save" ? /^DDSAVE1:[A-Za-z0-9_-]+$/.test(text)
+                                                   : name !== "hiscore" || /^[0-9]{1,15}$/.test(text);
+      await SYNC.ready;
+      if (!SYNC.enabled) return;
+      if (SYNC.getCode()) await SYNC.syncGame(folderName, { timeout: 4000 });   // never rejects; gives up after 4 s
+      SYNC.watch(folderName, { onRemote: () => { stale.hidden = false; } }); // another device changed the cloud copy
+    } catch (_) {}
+  }
+
+  const stale = document.getElementById("stale");
+  document.getElementById("staleReload").addEventListener("click", () => location.reload());
+  document.getElementById("staleClose").addEventListener("click", () => { stale.hidden = true; });
+
+  // ask the browser not to clear this site's data automatically (the save lives in localStorage)
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (_) {}
+
+
+  // title-screen CLOUD button: "" hides it; else "ON" "OFF" "SYNCING" "OFFLINE" "ERROR"
+  window.esSyncInfo = () => (SYNC && SYNC.enabled ? SYNC.label() : "");
+  window.esSyncOpen = () => { if (SYNC) SYNC.openDialog({ slugs: [folderName], onApplied: () => location.reload() }); };
+
+  try {
+    await cloudStart();   // before init(): the game reads its save once, at boot
+    await init();
+  } catch (e) {
+    // winit uses an exception for control flow on the web; ignore that one.
+    if (!String(e).includes("Using exceptions for control flow")) {
+      status.textContent = "Failed to start: " + e;
+      console.error(e);
+    }
+  }
 </script>
 </body>
 </html>
