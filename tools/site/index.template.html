@@ -15,7 +15,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="LORPcade">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8'%3E%3Crect width='8' height='8' fill='%230d0221'/%3E%3Cpath d='M2 1h2v5h3v1H2z' fill='%23ff2e97'/%3E%3C/svg%3E">
+<link rel="icon" type="image/png" sizes="192x192" href="arcade-assets/icons/icon-192.png">
 <link rel="preload" href="arcade-assets/fonts/press-start-2p.woff2" as="font" type="font/woff2" crossorigin>
 <style>
 @font-face { font-family: "Press Start 2P"; src: url("arcade-assets/fonts/press-start-2p.woff2") format("woff2"); font-display: swap; }
@@ -66,8 +66,9 @@ code { font: inherit; color: var(--yellow); }
 /* ---------- HUD ---------- */
 .hud {
   position: relative; z-index: 2;
-  /* the Name button on the left, the other buttons on the right */
-  display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 12px;
+  /* one row: the Name button on the left, the other buttons on the right (phones: two rows, see "phones" below) */
+  --hgap: clamp(14px, 3vw, 28px);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--hgap);
   padding: calc(14px + env(safe-area-inset-top)) max(clamp(14px, 3vw, 32px), env(safe-area-inset-right)) 14px max(clamp(14px, 3vw, 32px), env(safe-area-inset-left));
   font: 10px/1 var(--display); text-transform: uppercase;
 }
@@ -79,13 +80,12 @@ code { font: inherit; color: var(--yellow); }
 }
 .hud button b { margin-left: .8em; font-weight: 400; color: var(--ink); }
 .hud button[aria-pressed="true"] b { color: var(--yellow); }
-.hud .btns { display: flex; gap: clamp(14px, 3vw, 28px); justify-self: end; }
-@media (max-width: 760px) {   /* narrow: the buttons may wrap onto more rows */
-  .hud .btns { flex-wrap: wrap; justify-content: flex-end; }
-}
+.hud #who { margin-right: auto; }
+.hud .app { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--hgap); }   /* Offline ready / Install App / Download Launcher share this spot */
 .hud a.dl { color: var(--cyan); text-decoration: none; padding: 8px 0; }
 .hud a.dl b { margin-left: .8em; font-weight: 400; color: var(--ink); }
 .hud button[hidden], .hud a.dl[hidden] { display: none; }
+.hud .app button b, .hud .app a.dl b { color: var(--cyan); }   /* Offline, Install App, Download Launcher: all one colour, the blue */
 /* running as the installed app (the script sets the class): no pull-to-refresh bounce, no long-press link menu */
 html.standalone { overscroll-behavior: none; }
 html.standalone body { -webkit-touch-callout: none; }
@@ -152,7 +152,7 @@ html.standalone body { -webkit-touch-callout: none; }
 }
 
 /* ---------- select screen ---------- */
-main { max-width: 1240px; margin: 0 auto; padding: clamp(20px, 4vh, 40px) max(clamp(16px, 4vw, 40px), env(safe-area-inset-right)) calc(72px + env(safe-area-inset-bottom)) max(clamp(16px, 4vw, 40px), env(safe-area-inset-left)); }
+main { max-width: none; margin: 0 auto; padding: clamp(20px, 4vh, 40px) max(clamp(16px, 4vw, 40px), env(safe-area-inset-right)) calc(72px + env(safe-area-inset-bottom)) max(clamp(16px, 4vw, 40px), env(safe-area-inset-left)); }
 
 .floor-plan {
   list-style: none; margin: 0; padding: 0; display: grid; gap: 36px 32px; justify-content: center;
@@ -293,35 +293,29 @@ body:has(dialog[open]) { overflow: hidden; }   /* the page behind a dialog does 
 .who .pv { margin-left: auto; font: 11px/1 var(--display); display: flex; align-items: center; gap: 8px; }
 .who .pv i { width: 22px; height: 22px; border: 2px solid var(--ink); background: var(--c); }
 
-/* ---------- phones: a compact grid of cabinets ----------
-   Portrait: 4 columns, the page scrolls. Landscape: the sign and buttons stay fixed on the left and the grid scrolls on the right.
+/* ---------- phones: a grid of cabinets ----------
+   Portrait: 2 columns, the page scrolls. Landscape: the sign and buttons stay fixed on the left half and the grid scrolls on the right.
    Change --cols to taste. */
 @media (orientation: portrait) and (max-width: 600px), (orientation: landscape) and (max-height: 500px) {
-  .floor-plan { --cols: 4; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 14px 10px; }
-  .cab { --c: 4px; }
-  .frame { padding: 3px; }
-  .cab-in { --c: 3px; }
-  .bezel { padding: 5px 5px 4px; }
-  .screen { border-radius: 6px / 5px; }
-  .deck { padding: 5px 3px 6px; border-top-width: 2px; font-size: clamp(6px, 9cqi, 12px); }
-  .deck .hi-lbl { display: none; }            /* just the number: the cabinet is too small for "HI" as well */
+  .floor-plan { --cols: 2; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: 22px 14px; }
   .exe { display: none; }                     /* the Windows download is no use on a phone */
-  /* the trophy moves onto the top-left corner of the screen so it does not crowd the score */
-  .lb { --h: 20px; top: 9px; left: 9px; bottom: auto; background: rgba(13, 2, 33, .65); padding: 2px; }
-  .lb::after { content: ""; position: absolute; inset: -6px; }   /* a bigger tap target than it looks */
+  /* the buttons in two rows: Name top left, Sync top right; Install App / Offline ready below Name, Sound below Sync */
+  .hud { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "who sync" "app snd"; gap: 0 12px; }
+  .hud #who { grid-area: who; justify-self: start; margin: 0; }
+  .hud #sync { grid-area: sync; justify-self: end; }
+  .hud .app { grid-area: app; justify-self: start; }
+  .hud #snd { grid-area: snd; justify-self: end; }
 }
 @media (orientation: landscape) and (max-height: 500px) {
   html, body { height: 100%; }
   body {
     height: 100dvh; min-height: 0; overflow: hidden;
-    display: grid; grid-template-columns: minmax(220px, 36%) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
+    display: grid; grid-template-columns: minmax(220px, 50%) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
   }
-  .hud { grid-column: 1; grid-row: 1; grid-template-columns: 1fr; row-gap: 6px; padding-bottom: 6px; }
-  .hud .btns { justify-self: start; justify-content: flex-start; flex-wrap: wrap; gap: 4px 16px; }
-  .hud #who { justify-self: start; }
+  .hud { grid-column: 1; grid-row: 1; padding-bottom: 6px; }
   .hero { grid-column: 1; grid-row: 2; height: auto; min-height: 0; }
-  .scenery .sun { width: min(30vw, 220px); }
-  .logo { font-size: clamp(16px, 3.4vw, 40px); margin-bottom: 2vh; }
+  .scenery .sun { width: min(40vw, 300px); }
+  .logo { font-size: clamp(16px, 5.2vw, 56px); margin-bottom: 2vh; }
   main {
     grid-column: 2; grid-row: 1 / -1; min-height: 0; max-width: none; margin: 0;
     overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
@@ -339,13 +333,13 @@ body:has(dialog[open]) { overflow: hidden; }   /* the page behind a dialog does 
 
 <header class="hud">
   <button id="who" type="button" aria-haspopup="dialog" title="Your name, picture and colour in every game that has multiplayer"><span class="lbl">Name</span><b>PILOT</b><img class="av" alt="" hidden><i class="sw" aria-hidden="true"></i></button>
-  <div class="btns">
-    <button id="sync" type="button" hidden aria-haspopup="dialog"><span class="lbl">Sync</span><b>Off</b></button>
+  <button id="sync" type="button" hidden aria-haspopup="dialog"><span class="lbl">Sync</span><b>Off</b></button>
+  <div class="app">
     <button id="offline" type="button" hidden title="Offline play"><span class="lbl">Offline</span><b>...</b></button>
     <a id="launcher" class="dl" href="{{LAUNCHER}}" download hidden title="Download the LORPcade launcher for Windows (.exe)"><span class="lbl">Download</span><b>Launcher</b></a>
     <button id="install" type="button" hidden aria-haspopup="dialog" title="Install LORPcade as an app on this device"><span class="lbl">Install</span><b>App</b></button>
-    <button id="snd" type="button" aria-pressed="false" data-music="{{MUSIC}}"><span class="lbl">Sound</span><b>Off</b></button>
   </div>
+  <button id="snd" type="button" aria-pressed="false" data-music="{{MUSIC}}"><span class="lbl">Sound</span><b>Off</b></button>
 </header>
 
 <div class="hero">
